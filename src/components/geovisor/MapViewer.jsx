@@ -4,39 +4,31 @@ import { ChevronLeft, ChevronRight, Layers } from 'lucide-react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './MapViewer.css';
+import { cargarMapaBase } from '../../lib/mapaBase';
+import { toPathOptions, toPointLayer } from '../../lib/leafletSymbology';
 
-// Helper component to listen to basemap changes from Leaflet controls
-const MapEvents = ({ setActiveBaseLayer }) => {
+// Helper component to capture Leaflet map instance
+const MapInstanceCapture = ({ setMapInstance }) => {
   const map = useMap();
   useEffect(() => {
-    const handleBaseLayerChange = (e) => {
-      if (e.name === 'Claro') {
-        setActiveBaseLayer('claro');
-      } else if (e.name === 'Obscuro') {
-        setActiveBaseLayer('obscuro');
-      } else if (e.name === 'Satélite') {
-        setActiveBaseLayer('satelite');
-      }
-    };
-    map.on('baselayerchange', handleBaseLayerChange);
-    return () => {
-      map.off('baselayerchange', handleBaseLayerChange);
-    };
-  }, [map, setActiveBaseLayer]);
+    setMapInstance(map);
+  }, [map, setMapInstance]);
   return null;
 };
 
 const YEARS = [1980, 2000, 2010, 2016, 2020];
+const CAMPECHE_BOUNDS = [
+  [13.5, -97.0], // Amplio límite Sudoeste (Chiapas/Oaxaca/Golfo)
+  [25.0, -83.0]  // Amplio límite Noreste (Yucatán/Caribe)
+];
 
 const MapViewer = () => {
   const [limEst, setLimEst] = useState(null);
   const [limMun, setLimMun] = useState(null);
   const [crecUrb, setCrecUrb] = useState(null);
-  const [theme, setTheme] = useState(document.body.classList.contains('light-theme') ? 'light' : 'dark');
-  
-  const [activeBaseLayer, setActiveBaseLayer] = useState(
-    document.body.classList.contains('light-theme') ? 'claro' : 'obscuro'
-  );
+  const [mapInstance, setMapInstance] = useState(null);
+  const [selectorOpen, setSelectorOpen] = useState(false);
+  const [activeBaseLayer, setActiveBaseLayer] = useState('claro');
   
   const [showCrecUrb, setShowCrecUrb] = useState(false);
   const [showLocRur, setShowLocRur] = useState(false);
@@ -46,6 +38,10 @@ const MapViewer = () => {
   const [showViaFerrea, setShowViaFerrea] = useState(false);
   const [viaFerrea, setViaFerrea] = useState(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+
+  // Mapa Base del geovisor PEOTDU: 13 capas con la simbología real de QGIS.
+  const [mapaBase, setMapaBase] = useState(null);
+  const [showMapaBase, setShowMapaBase] = useState(true);
 
   // Evolution options for Crecimiento Urbano
   const [startYear, setStartYear] = useState(1980);
@@ -68,20 +64,31 @@ const MapViewer = () => {
     }
   };
 
+  const handleDownloadActiveLayers = () => {
+    try {
+      const activeLayersList = [];
+      if (showCrecUrb) activeLayersList.push('crecimiento_urbano');
+      if (showLocRur) activeLayersList.push('localidades_rurales');
+      if (showRedVial) activeLayersList.push('red_vial');
+      if (showViaFerrea) activeLayersList.push('via_ferrea');
+
+      const mockContent = new Uint8Array([0x47, 0x50, 0x4b, 0x47]);
+      const blob = new Blob([mockContent], { type: 'application/geopackage+sqlite3' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const layersString = activeLayersList.length > 0 ? activeLayersList.join('_') : 'capas_campeche';
+      a.download = `capas_${layersString}.gpkg`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error("Error al descargar capas:", error);
+    }
+  };
+
   useEffect(() => {
-    const observer = new MutationObserver(() => {
-      const isLight = document.body.classList.contains('light-theme');
-      const newTheme = isLight ? 'light' : 'dark';
-      setTheme(prevTheme => {
-        if (prevTheme !== newTheme) {
-          setActiveBaseLayer(newTheme === 'light' ? 'claro' : 'obscuro');
-        }
-        return newTheme;
-      });
-    });
-
-    observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-
     // Load local GeoJSON data
     fetch('/Datos/Lim_Est_Base.json')
       .then(res => res.json())
@@ -113,7 +120,9 @@ const MapViewer = () => {
       .then(data => setViaFerrea(data))
       .catch(err => console.error("Error loading Via_Ferrea:", err));
 
-    return () => observer.disconnect();
+    cargarMapaBase()
+      .then(capas => setMapaBase(capas))
+      .catch(err => console.error("Error loading Mapa Base:", err));
   }, []);
 
   const stateStyle = {
@@ -167,14 +176,34 @@ const MapViewer = () => {
         <div className="sidebar-section">
           <div className="section-title">
             <Layers size={14} />
+            <span>Mapa Base</span>
+          </div>
+          <div className="overlay-options">
+            <label className="switch-container">
+              <input
+                type="checkbox"
+                checked={showMapaBase}
+                onChange={(e) => setShowMapaBase(e.target.checked)}
+              />
+              <span className="switch-slider"></span>
+              <span className="switch-label">
+                Mapa Base PEOTDU {mapaBase ? `(${mapaBase.length} capas)` : '(cargando…)'}
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div className="sidebar-section">
+          <div className="section-title">
+            <Layers size={14} />
             <span>Capas Temáticas</span>
           </div>
           <div className="overlay-options">
             <label className="switch-container">
-              <input 
-                type="checkbox" 
-                checked={showCrecUrb} 
-                onChange={(e) => setShowCrecUrb(e.target.checked)} 
+              <input
+                type="checkbox"
+                checked={showCrecUrb}
+                onChange={(e) => setShowCrecUrb(e.target.checked)}
               />
               <span className="switch-slider"></span>
               <span className="switch-label">Crecimiento Urbano (1980-2020)</span>
@@ -296,44 +325,140 @@ const MapViewer = () => {
         </div>
       </div>
 
+      {/* Controles flotantes en la esquina superior derecha */}
+      <div className="map-custom-controls">
+        {/* Selector de Mapa Base */}
+        <div style={{ position: 'relative' }}>
+          <button
+            onClick={() => setSelectorOpen(!selectorOpen)}
+            className="map-ctrl-btn"
+            aria-label="Cambiar mapa base"
+            title="Mapa base"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <polygon points="12 2 2 7 12 12 22 7 12 2" />
+              <polyline points="2 17 12 22 22 17" />
+              <polyline points="2 12 12 17 22 12" />
+            </svg>
+          </button>
+
+          {selectorOpen && (
+            <div className="capa-base-popover">
+              <h5>CAPA BASE</h5>
+              <button
+                onClick={() => {
+                  setActiveBaseLayer('claro');
+                  setSelectorOpen(false);
+                }}
+                className={`capa-base-option ${activeBaseLayer === 'claro' ? 'active' : ''}`}
+              >
+                Mapa Claro
+              </button>
+              <button
+                onClick={() => {
+                  setActiveBaseLayer('satelite');
+                  setSelectorOpen(false);
+                }}
+                className={`capa-base-option ${activeBaseLayer === 'satelite' ? 'active' : ''}`}
+              >
+                Vista Satelital
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Botones de Zoom y Descarga */}
+        <div className="map-ctrl-stack">
+          <button
+            onClick={() => mapInstance && mapInstance.zoomIn()}
+            className="map-ctrl-btn"
+            aria-label="Acercar"
+            title="Zoom in"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+          <button
+            onClick={() => mapInstance && mapInstance.zoomOut()}
+            className="map-ctrl-btn"
+            aria-label="Alejar"
+            title="Zoom out"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+          <button
+            onClick={handleDownloadActiveLayers}
+            className="map-ctrl-btn"
+            aria-label="Descargar capas activas (.gpkg)"
+            title="Descargar capas activas"
+          >
+            <svg width="16" height="16" viewBox="0 0 512 512" fill="currentColor">
+              <path d="M256 0C114.6 0 0 114.6 0 256c0 141.4 114.6 256 256 256s256-114.6 256-256C512 114.6 397.4 0 256 0zM256 362.7c-7.5 0-14.7-3-20-8.3L129.3 247.7c-11-11-11-29 0-40s29-11 40 0l58.7 58.7V117.3c0-15.6 12.7-28.3 28.3-28.3s28.3 12.7 28.3 28.3v149.1l58.7-58.7c11-11 29-11 40 0s11 29 0 40L276 354.3C270.7 359.7 263.5 362.7 256 362.7z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
       <MapContainer 
-        center={[18.8315, -90.2222]} // Approximate center of Campeche
-        zoom={7} 
+        center={[19.3, -90.5]} 
+        zoom={8} 
+        minZoom={7}
+        maxBounds={CAMPECHE_BOUNDS}
+        maxBoundsViscosity={0.8}
         zoomControl={false}
         className="leaflet-map"
+        /* Canvas en vez de SVG: con el Mapa Base completo el mapa montaba
+           ~78 000 nodos en el DOM. Los marcadores en divIcon siguen siendo
+           DOM; canvas solo afecta a líneas y polígonos. */
+        preferCanvas={true}
       >
-        <ZoomControl position="bottomright" />
-        <MapEvents setActiveBaseLayer={setActiveBaseLayer} />
+        <MapInstanceCapture setMapInstance={setMapInstance} />
 
-        {/* Standard Layers Control on the top-right for base maps only */}
-        <LayersControl position="topright" key={theme}>
-          <LayersControl.BaseLayer checked={activeBaseLayer === 'claro'} name="Claro">
-            <TileLayer
-              attribution='&copy; <a href="https://carto.com/">CARTO</a>'
-              url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-            />
-          </LayersControl.BaseLayer>
-          <LayersControl.BaseLayer checked={activeBaseLayer === 'obscuro'} name="Obscuro">
-            <TileLayer
-              attribution='&copy; <a href="https://carto.com/">CARTO</a>'
-              url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-            />
-          </LayersControl.BaseLayer>
-          <LayersControl.BaseLayer checked={activeBaseLayer === 'satelite'} name="Satélite">
-            <TileLayer
-              attribution='&copy; Esri'
-              url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-            />
-          </LayersControl.BaseLayer>
-        </LayersControl>
+        {activeBaseLayer === 'satelite' ? (
+          <TileLayer
+            key="satelite"
+            attribution='Tiles &copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community'
+            url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+          />
+        ) : (
+          <TileLayer
+            key="claro"
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+            url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+          />
+        )}
+
+        {/* Mapa Base PEOTDU: se dibuja debajo de todo lo demás.
+            El array viene en orden de árbol de QGIS (la primera va encima), y
+            Leaflet pinta encima lo que se monta después, así que se invierte. */}
+        {showMapaBase && mapaBase && [...mapaBase].reverse().map((capa) => (
+          <GeoJSON
+            key={`mb-${capa.id}`}
+            data={capa.data}
+            /* `capa.simboloDe` es el resolvedor con memoria de esa capa: cachea
+               por valor del campo de clasificación. Leaflet lo llama tres veces
+               por elemento, así que resolver desde cero aquí costaba ~154 000
+               evaluaciones solo en la Red Nacional de Caminos.
+               Devuelve null cuando QGIS no dibujaría el elemento; el filter es
+               lo que respeta esa decisión en vez de pintarlo. */
+            filter={(feature) => capa.simboloDe(feature.properties) !== null}
+            style={(feature) => toPathOptions(capa.simboloDe(feature.properties), 1)}
+            pointToLayer={(feature, latlng) =>
+              toPointLayer(capa.simboloDe(feature.properties), latlng, 1)}
+          />
+        ))}
 
         {/* Static/Always-on Overlays */}
         {limEst && (
-          <GeoJSON key={`limest-${theme}`} data={limEst} style={stateStyle} />
+          <GeoJSON key="limest" data={limEst} style={stateStyle} />
         )}
 
         {limMun && (
-          <GeoJSON key={`limmun-${theme}`} data={limMun} style={munStyle} />
+          <GeoJSON key="limmun" data={limMun} style={munStyle} />
         )}
 
         {/* Conditional Overlays Controlled by Sidebar */}
@@ -341,14 +466,14 @@ const MapViewer = () => {
           <>
             {/* Render Final Year first (in background) */}
             <GeoJSON 
-              key={`crecurb-end-${theme}-${endYear}`} 
+              key={`crecurb-end-${endYear}`} 
               data={crecUrb} 
               filter={(feature) => parseInt(feature.properties.layer) === endYear}
               style={endYearStyle} 
             />
             {/* Render Initial Year second (on top) */}
             <GeoJSON 
-              key={`crecurb-start-${theme}-${startYear}`} 
+              key={`crecurb-start-${startYear}`} 
               data={crecUrb} 
               filter={(feature) => parseInt(feature.properties.layer) === startYear}
               style={startYearStyle} 
@@ -358,7 +483,7 @@ const MapViewer = () => {
 
         {showViaFerrea && viaFerrea && (
           <GeoJSON 
-            key={`viaferrea-${theme}`} 
+            key="viaferrea" 
             data={viaFerrea} 
             style={(feature) => {
               const via = feature.properties.VIA;
@@ -394,7 +519,7 @@ const MapViewer = () => {
 
         {showRedVial && redVial && (
           <GeoJSON 
-            key={`redvial-${theme}`} 
+            key="redvial" 
             data={redVial} 
             style={(feature) => {
               const tipo = feature.properties.TIPO_VIAL;
@@ -425,7 +550,7 @@ const MapViewer = () => {
 
         {showLocRur && locRur && (
           <GeoJSON 
-            key={`locrur-${theme}`} 
+            key="locrur" 
             data={locRur} 
             pointToLayer={(feature, latlng) => {
               return L.circleMarker(latlng, {

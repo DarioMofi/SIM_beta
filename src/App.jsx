@@ -1,6 +1,6 @@
 import React from 'react';
 import { Routes, Route } from 'react-router-dom';
-import Layout from './components/Layout';
+import Plataforma from './components/plataforma/Plataforma';
 import Inicio from './pages/Inicio';
 import Dashboard from './pages/Dashboard';
 import MatrizIndicadores from './pages/MatrizIndicadores';
@@ -10,7 +10,7 @@ import Administracion from './pages/Administracion';
 function App() {
   return (
     <Routes>
-      <Route path="/" element={<Layout />}>
+      <Route path="/" element={<Plataforma />}>
         <Route index element={<Inicio />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="matriz" element={<MatrizIndicadores />} />

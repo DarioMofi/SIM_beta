@@ -1,23 +1,13 @@
 import React from 'react';
-import KPICard from '../components/KPICard';
-import MapViewer from '../components/MapViewer';
+import KPICard from '../components/matriz/KPICard';
+import MapViewer from '../components/geovisor/MapViewer';
 import { Users, TrendingUp, Bus, Activity } from 'lucide-react';
 import './Dashboard.css';
 
 const Dashboard = () => {
   return (
     <div className="dashboard">
-      <div className="dashboard-header">
-        <div>
-          <h1>Visión General del Sistema</h1>
-          <p className="text-muted">Métricas globales y visor territorial de movilidad</p>
-        </div>
-      </div>
-
       <div className="map-section">
-        <div className="section-header">
-          <h2>Visor SIG</h2>
-        </div>
         <div className="map-wrapper">
           <MapViewer />
         </div>
